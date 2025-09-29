@@ -33,9 +33,10 @@ def denormalize(normalized_data, min_vals, max_vals):
 
 
 class NeuralNetwork:
-    def __init__(self, layer_sizes, learning_rate=0.01):
+    def __init__(self, layer_sizes, learning_rate=0.01, momentum=0.9):
         self.layer_sizes = layer_sizes
         self.learning_rate = learning_rate
+        self.momentum = 0.9
 
         # Initialize weights with better scaling
         self.weights = []
@@ -48,6 +49,9 @@ class NeuralNetwork:
                 np.random.randn(layer_sizes[i - 1], layer_sizes[i]) * scale
             )
             self.biases.append(np.zeros((1, layer_sizes[i])))
+        
+        self.weight_velocities = [np.zeros_like(layer) for layer in self.weights]
+        self.bias_velocities = [np.zeros_like(layer) for layer in self.biases]
 
     def activation(self, x):
         # return 1.0 / (1.0 + np.exp(-x))
@@ -81,17 +85,21 @@ class NeuralNetwork:
 
         # Backpropagate through layers
         for l in range(len(self.weights) - 1, -1, -1):
-            self.weights[l] += self.learning_rate * np.dot(
-                self.layer_outputs[l].T, delta
-            )
-            self.biases[l] += self.current_lr * np.sum(delta, axis=0, keepdims=True)
+            weight_grad = np.dot(self.layer_outputs[l].T, delta)
+            bias_grad = np.sum(delta, axis=0, keepdims=True)
+
+            self.weight_velocities[l] = self.momentum * self.weight_velocities[l] + self.current_lr * weight_grad
+            self.bias_velocities[l] = self.momentum * self.bias_velocities[l] + self.current_lr * bias_grad
+
+            self.weights[l] += self.weight_velocities[l]
+            self.biases[l] += self.bias_velocities[l]
 
             if l > 0:
                 delta = np.dot(delta, self.weights[l].T) * self.activation_derivative(
                     self.layer_inputs[l - 1]
                 )
 
-    def train(self, X_train, y_train, X_val, y_val, epochs, batch_size=32):
+    def train(self, X_train, y_train, X_val, y_val, epochs, batch_size=1280):
         X_train_norm, X_min, X_max = normalize(X_train)
         y_train_norm, y_min, y_max = normalize(y_train)
 
@@ -107,20 +115,19 @@ class NeuralNetwork:
         val_mse_orig = []
 
         for epoch in range(epochs):
-            self.current_lr = self.learning_rate * (0.95 ** (epoch // 100))
+            self.current_lr = self.learning_rate * (0.95 ** (epoch / 100))
             # Shuffle training data
             indices = np.random.permutation(n_train)
             X_shuffled = X_train_norm[indices]
             y_shuffled = y_train_norm[indices]
 
-            # Mini-batch training
             for i in range(0, n_train, batch_size):
                 X_batch = X_shuffled[i : min(i + batch_size, n_train)]
                 y_batch = y_shuffled[i : min(i + batch_size, n_train)]
                 self.backpropagate(X_batch, y_batch)
 
             # Compute losses every 50 epochs
-            if epoch % 50 == 0:
+            if epoch % 10 == 0:
                 train_pred = self.predict(X_train_norm)
                 train_loss = np.mean(np.square(train_pred - y_train_norm))
 
@@ -192,10 +199,10 @@ if __name__ == "__main__":
     y_val = y[indices[:n_validation]]
 
     # Create a neural network with appropriate architecture
-    ann = NeuralNetwork([16, 32, 16, 2], learning_rate=0.001)
+    ann = NeuralNetwork([16, 16, 16, 16, 16, 16, 8, 4, 2], learning_rate=0.001)
 
     X_bounds, y_bounds = ann.train(
-        X_train, y_train, X_val, y_val, epochs=30000, batch_size=64
+        X_train, y_train, X_val, y_val, epochs=10000, batch_size=64
     )
 
     # Final evaluation on entire dataset
@@ -251,3 +258,7 @@ if __name__ == "__main__":
 # maxed out at 8e-6
 
 # then tried with xavier/glorot, learnt faster and maxed out at roughly 5e-7
+
+# added momentum based training, (and changed network shape), and no maxes out at ~4e-8
+
+# adjusted network further, now maxes out at ~2.5e-8 at epoch 5k
