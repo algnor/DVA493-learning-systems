@@ -2,6 +2,10 @@ import numpy as np
 import matplotlib.pyplot as plt
 import csv
 
+from numpy.random import MT19937
+from numpy.random import RandomState, SeedSequence
+rs = RandomState(MT19937(SeedSequence(1000)))
+
 
 def read_data(uri):
     with open(uri) as f:
@@ -31,12 +35,16 @@ def normalize(data, bounds: None | list[float] = None):
 def denormalize(normalized_data, min_vals, max_vals):
     return normalized_data * (max_vals - min_vals) + min_vals
 
+def get_mse(prediciton, truth): 
+    return np.mean(np.square(prediciton - truth), axis=0)
+
 
 class NeuralNetwork:
     def __init__(self, layer_sizes, learning_rate=0.01, momentum=0.9):
         self.layer_sizes = layer_sizes
         self.learning_rate = learning_rate
-        self.momentum = 0.9
+        self.momentum = 0.95
+        self.learning_rate_decay = 0.03
 
         # Initialize weights with better scaling
         self.weights = []
@@ -46,7 +54,7 @@ class NeuralNetwork:
             # https://en.wikipedia.org/wiki/Weight_initialization
             scale = np.sqrt(2.0 / (layer_sizes[i - 1] + layer_sizes[i]))
             self.weights.append(
-                np.random.randn(layer_sizes[i - 1], layer_sizes[i]) * scale
+                rs.randn(layer_sizes[i - 1], layer_sizes[i]) * scale
             )
             self.biases.append(np.zeros((1, layer_sizes[i])))
         
@@ -115,9 +123,9 @@ class NeuralNetwork:
         val_mse_orig = []
 
         for epoch in range(epochs):
-            self.current_lr = self.learning_rate * (0.95 ** (epoch / 100))
+            self.current_lr = self.learning_rate * ((1.0 - self.learning_rate_decay) ** (epoch / 100))
             # Shuffle training data
-            indices = np.random.permutation(n_train)
+            indices = rs.permutation(n_train)
             X_shuffled = X_train_norm[indices]
             y_shuffled = y_train_norm[indices]
 
@@ -132,13 +140,13 @@ class NeuralNetwork:
                 train_loss = np.mean(np.square(train_pred - y_train_norm))
 
                 y_train_pred_orig = denormalize(train_pred, y_min, y_max)
-                train_mse = np.mean(np.square(y_train - y_train_pred_orig))
+                train_mse = get_mse(y_train, y_train_pred_orig)
 
                 val_pred = self.predict(X_val_norm)
                 val_loss = np.mean(np.square(val_pred - y_val_norm))
 
                 y_val_pred_orig = denormalize(val_pred, y_min, y_max)
-                val_mse = np.mean(np.square(y_val - y_val_pred_orig))
+                val_mse = get_mse(y_val, y_val_pred_orig)
 
                 epochs_list.append(epoch)
                 train_losses.append(train_loss)
@@ -148,34 +156,32 @@ class NeuralNetwork:
 
                 print(
                     f"Epoch {epoch:>5}, lr: {self.current_lr:.3e} Train Loss: {train_loss:.3e}, Val Loss: {val_loss:.3e}, "
-                    f"Train MSE (orig): {train_mse:.3e}, Val MSE (orig): {val_mse:.3e}"
+                    f"Train MSE (orig): {train_mse}, Val MSE (orig): {val_mse}"
                 )
 
         # Plot training progress with logarithmic scale
         plt.figure(figsize=(12, 8))
-
-        # Normalized space loss
-        plt.subplot(2, 1, 1)
-        plt.semilogy(epochs_list, train_losses, label="Training Loss")
-        plt.semilogy(epochs_list, val_losses, label="Validation Loss")
-        plt.xlabel("Epochs")
-        plt.ylabel("Mean Squared Error (Normalized)")
-        plt.legend()
-        plt.grid(True, which="both", ls="--")
-        plt.title("Training Progress (Normalized Space)")
-
-        # Original space MSE
-        plt.subplot(2, 1, 2)
-        plt.semilogy(epochs_list, train_mse_orig, label="Training MSE")
-        plt.semilogy(epochs_list, val_mse_orig, label="Validation MSE")
+        
+        plt.semilogy(epochs_list, train_mse_orig, label=["train: Compressor MSE", "train: Turbine MSE"])
+        plt.semilogy(epochs_list, val_mse_orig, label=["val: Compressor MSE", "val: Turbine MSE"])
         plt.xlabel("Epochs")
         plt.ylabel("Mean Squared Error (Original Scale)")
         plt.legend()
         plt.grid(True, which="both", ls="--")
         plt.title("Training Progress (Original Scale)")
 
+        plt.plot(
+            [0, max(epochs_list)],
+            [5*10**-8, 5*10**-8],
+            "--", c="tab:green"
+        )
+        plt.plot(
+            [0, max(epochs_list)],
+            [1.5*10**-8, 1.5*10**-8],
+            "--", c="tab:red"
+        )
         plt.tight_layout()
-        plt.savefig("training_progress.png")
+        plt.savefig("training_progress.png", dpi=300)
         return (X_min, X_max), (y_min, y_max)
 
     def predict(self, X):
@@ -190,28 +196,34 @@ if __name__ == "__main__":
     y = data[:, 16:18]
 
     n_samples = data.shape[0]
-    n_validation = int(n_samples * 0.25)
+    n_train = int(n_samples * 0.5)
+    
 
-    indices = np.random.permutation(n_samples)
-    X_train = X[indices[n_validation:]]
-    y_train = y[indices[n_validation:]]
-    X_val = X[indices[:n_validation]]
-    y_val = y[indices[:n_validation]]
+    indices = rs.permutation(n_samples)
+
+    X_train = X[indices[:n_train]]
+    y_train = y[indices[:n_train]]
+
+    X_val = X[indices[n_train:int(n_train*1.5)]]
+    y_val = y[indices[n_train:int(n_train*1.5)]]
+
+    X_test = X[indices[n_train+int(n_train*0.5):]]
+    y_test = y[indices[n_train+int(n_train*0.5):]]
 
     # Create a neural network with appropriate architecture
     ann = NeuralNetwork([16, 16, 16, 16, 16, 16, 8, 4, 2], learning_rate=0.001)
 
-    X_bounds, y_bounds = ann.train(
-        X_train, y_train, X_val, y_val, epochs=10000, batch_size=64
+    X_test_bounds, y_test_bounds = ann.train(
+        X_train, y_train, X_val, y_val, epochs=15000, batch_size=64
     )
 
-    # Final evaluation on entire dataset
-    X_final, X_final_min, X_final_max = normalize(X, list(X_bounds))
-    predictions_norm = ann.predict(X_final)
-    predictions = denormalize(predictions_norm, y_bounds[0], y_bounds[1])
+    # Final evaluation on test dataset
+    X_test_norm, X_test_min, X_test_max = normalize(X_test, list(X_test_bounds))
+    predictions_norm = ann.predict(X_test_norm)
+    predictions = denormalize(predictions_norm, y_test_bounds[0], y_test_bounds[1])
 
-    mse = np.mean(np.square(predictions - data[:, 16:18]))
-    print(f"\nFinal Mean Squared Error on original scale: {mse:.6f}")
+    mse = get_mse(predictions, y_test)
+    print(f"\nFinal Mean Squared Error on original scale: {mse}")
 
     # Show predictions vs actual for a few samples
     print("\nSample predictions (original scale):")
@@ -220,40 +232,31 @@ if __name__ == "__main__":
             f"Predicted: {predictions[i][0]:.6f}, {predictions[i][1]:.6f} | Actual: {data[i, 16]:.6f}, {data[i, 17]:.6f}"
         )
 
-    plt.figure(figsize=(12, 5))
+    plt.figure(figsize=(12, 8))
 
-    plt.subplot(1, 2, 1)
-    plt.scatter(data[:, 16], predictions[:, 0], alpha=0.5)
+    # Normalized space loss
+    plt.scatter(y_test[:, 0], predictions[:, 0], label="test: Compressor", s=10, alpha=0.05)
+    plt.scatter(y_test[:, 1], predictions[:, 1], label="test: Turbine", s=10, alpha=0.05)
+    plt.xlabel("Actual value")
+    plt.ylabel("Predicted value")
     plt.plot(
-        [data[:, 16].min(), data[:, 16].max()],
-        [data[:, 16].min(), data[:, 16].max()],
-        "r--",
+        [y_test[:, 0].min(), y_test[:, 0].max()],
+        [y_test[:, 0].min(), y_test[:, 0].max()],
+        "--", c="tab:blue"
     )
-    plt.xscale("log")
-    plt.yscale("log")
-    plt.xlabel("Actual Compressor Decay")
-    plt.ylabel("Predicted Compressor Decay")
-    plt.title("Compressor Decay Coefficient (Log Scale)")
-    plt.grid(True, which="both", ls="--")
-
-    plt.subplot(1, 2, 2)
-    plt.scatter(data[:, 17], predictions[:, 1], alpha=0.5)
     plt.plot(
-        [data[:, 17].min(), data[:, 17].max()],
-        [data[:, 17].min(), data[:, 17].max()],
-        "r--",
+        [y_test[:, 1].min(), y_test[:, 1].max()],
+        [y_test[:, 1].min(), y_test[:, 1].max()],
+        "--", c="tab:orange"
     )
-    plt.xscale("log")
-    plt.yscale("log")
-    plt.xlabel("Actual Turbine Decay")
-    plt.ylabel("Predicted Turbine Decay")
-    plt.title("Turbine Decay Coefficient (Log Scale)")
+    
+    plt.legend()
     plt.grid(True, which="both", ls="--")
+    plt.title("Training Progress (Normalized Space)")
 
     plt.tight_layout()
-    plt.savefig("prediction_results.png")
-
-
+    plt.savefig("prediction_results.png", dpi=300) 
+    
 # first tried a naive, purely random initialization + basic training
 # maxed out at 8e-6
 
