@@ -9,10 +9,11 @@ from numpy.random import MT19937
 from numpy.random import RandomState, SeedSequence
 rs = RandomState(MT19937(SeedSequence(1000)))
 
-vertical = 10
+vertical = 12
+horizontal = 4
 padding = 5
 
-DISPLAYSURF = pygame.display.set_mode((240*2+60+2*padding, vertical * 100 + 100 + 2*padding))
+DISPLAYSURF = pygame.display.set_mode(((240*2+60) * horizontal + 2*padding, vertical * 100 + 100 + 2*padding))
 DISPLAYSURF.fill((255, 255, 255))
 FPS = pygame.time.Clock()
 FPS.tick(60)
@@ -25,83 +26,17 @@ object1 = pygame.Rect((20, 50), (50, 100))
 def t_sum(*args):
     return tuple(np.add(*args))
 
-class NeuralNetwork:
-    def __init__(self, layer_sizes, learning_rate=0.01, momentum=0.9):
-        self.layer_sizes = layer_sizes
-        self.learning_rate = learning_rate
-        self.momentum = 0.95
-        self.learning_rate_decay = 0.03
-
-        # Initialize weights with better scaling
-        self.weights = []
-        self.biases = []
-        for i in range(1, len(layer_sizes)):
-            # Xavier/Glorot initialization
-            # https://en.wikipedia.org/wiki/Weight_initialization
-            scale = np.sqrt(2.0 / (layer_sizes[i - 1] + layer_sizes[i]))
-            self.weights.append(
-                rs.randn(layer_sizes[i - 1], layer_sizes[i]) * scale
-            )
-            self.biases.append(np.zeros((1, layer_sizes[i])))
-        
-        self.weight_velocities = [np.zeros_like(layer) for layer in self.weights]
-        self.bias_velocities = [np.zeros_like(layer) for layer in self.biases]
-
-    def activation(self, x):
-        # return 1.0 / (1.0 + np.exp(-x))
-        return np.tanh(x)
-
-    def activation_derivative(self, x):
-        # return x * (1.0 - x)
-        tanh_x = np.tanh(x)
-        return 1.0 - np.square(tanh_x)
-
-    def forward(self, X):
-        self.layer_outputs = [X]
-        self.layer_inputs = []
-
-        for i in range(len(self.weights)):
-            z = np.dot(self.layer_outputs[-1], self.weights[i]) + self.biases[i]
-            self.layer_inputs.append(z)  # Store pre-activation
-            output = self.activation(z)
-            self.layer_outputs.append(output)
-
-        return self.layer_outputs[-1]
-
-    def backpropagate(self, X, y):
-        output = self.forward(X)
-
-        # Output layer error
-        error = y - output
-        delta = error * self.activation_derivative(
-            self.layer_inputs[-1]
-        )  # Use z, not a
-
-        # Backpropagate through layers
-        for l in range(len(self.weights) - 1, -1, -1):
-            weight_grad = np.dot(self.layer_outputs[l].T, delta)
-            bias_grad = np.sum(delta, axis=0, keepdims=True)
-
-            self.weight_velocities[l] = self.momentum * self.weight_velocities[l] + self.current_lr * weight_grad
-            self.bias_velocities[l] = self.momentum * self.bias_velocities[l] + self.current_lr * bias_grad
-
-            self.weights[l] += self.weight_velocities[l]
-            self.biases[l] += self.bias_velocities[l]
-
-            if l > 0:
-                delta = np.dot(delta, self.weights[l].T) * self.activation_derivative(
-                    self.layer_inputs[l - 1]
-                )
-
 
 class simulation:
     # class for a single simulation
     force_left = False
     force_right = False
-    force = 1.0
+    force = 0
     gravity = -9.8
     x = 0
     angle = 0.0
+    
+    max_angle = 12 / 180 * math.pi + math.pi
 
     last_sim = 0
 
@@ -124,7 +59,7 @@ class simulation:
         LENGTH = 0.5
         POLEMASS_LENGTH = MASSPOLE * LENGTH
         NOW = pygame.time.get_ticks() / 1000
-        STEP = 1 / 1000
+        STEP = 1 / (1000 * 1) 
         FOURTHIRDS = 4/3
         
         costheta = math.cos(theta)
@@ -144,7 +79,7 @@ class simulation:
         y[0] = x + STEP * x_dot
         y[1] = x_dot + STEP * xacc
         y[2] = theta + STEP * theta_dot
-        y[3] = theta_dot + STEP * thetaacc  # This line was missing in your MATLAB code
+        y[3] = theta_dot + STEP * thetaacc
 
         self.last_sim = pygame.time.get_ticks() / 1000
         
@@ -174,8 +109,7 @@ class simulation:
                 t_sum(self.offset, (i, self.center_y - 2))
             )
         # Draw 1m lines
-        m_increment = round(self.center_x/100)*100
-        for i in range(-m_increment, m_increment, 100):
+        for i in range(-200, 201, 100):
             pygame.draw.line(
                 surface,
                 (160, 160, 160),
@@ -190,7 +124,7 @@ class simulation:
                 (255, 0, 0),
                 t_sum(self.offset, (i, -self.center_y + 1)),
                 t_sum(self.offset, (i, self.center_y - 2)),
-                3
+                5
             )
         for i in [-240, 240]:
             for j in range(7, 106, 10):
@@ -213,12 +147,26 @@ class simulation:
         pygame.draw.rect(surface, (0, 0, 0), joint)
         pygame.draw.circle(surface, (128, 128, 128), t_sum(self.offset, (self.x - 20, 40)), 10)
         pygame.draw.circle(surface, (128, 128, 128), t_sum(self.offset, (self.x + 20, 40)), 10)
+        
+        # Draw force
+        if (self.force != 0.0):
+            thruster = pygame.Rect((-5, -5), (10, 10))
+            thruster.move_ip(self.offset)
+            thruster.move_ip((self.x + (30 + 5) * math.copysign(1, force * -1), 30))
+            pygame.draw.rect(surface, (255, 100, 0), thruster)
 
         # Draw pendulum
         start = t_sum(self.offset, (self.x, 10))
-        end = t_sum(start, (50 * math.sin(self.angle), 50 * math.cos(self.angle)))
-
+        end = t_sum(start, (50 * math.sin(-self.angle), 50 * math.cos(-self.angle)))
         pygame.draw.line(surface, (100, 100, 100), start, end, 5)
+        
+        # Draw pendulum limits
+        for s in [-1, 1]:
+            for i in range(0, 50, 10):
+                o = t_sum(self.offset, (self.x + 5/2*s, 10))
+                start_l = t_sum(o, ((i) * math.sin(-self.max_angle * s), (i) * math.cos(-self.max_angle * s)))
+                end_l = t_sum(o, ((i + 5) * math.sin(-self.max_angle * s), (i + 5) * math.cos(-self.max_angle * s)))
+                pygame.draw.line(surface, (255, 0, 0), start_l, end_l, 1)
 
 
 
@@ -227,22 +175,37 @@ class simulation:
 sims: list[tuple[list[float], simulation]] = []
 
 for i in range(0, vertical + 1):
-    sims.append(([0.1, 0.0, np.random.random() / 10, 0.0], simulation((240+ 30 +padding - 1, i*100 + 50 + padding))))
+    for j in range(0, horizontal + 1):
+        sims.append((
+            [0.1, 0.0, np.random.random() / 10, 0.0],
+            simulation((
+                (240+ 30 +padding - 1)+(240+30)*j*2, 
+                i*100 + 50 + padding,
+                ))
+            ))
 
 
 while True:
+    force = 0
     for event in pygame.event.get():
         if event.type == pl.QUIT:
             pygame.quit()
             sys.exit()
-    for j in range(100): # run multiple times per frame
-        for i, (params, sim) in enumerate(sims):
-            new_params = sim.simulate(0, *params)
-            sims[i] = (new_params, sim)
-            sim.x = int(new_params[0]*100)
-            sim.angle = new_params[2] - math.pi
+    keys = pygame.key.get_pressed()
+    if keys[pl.K_LEFT]:
+        force = -10.0
+    if keys[pl.K_RIGHT]:
+        force = 10.0
+    print(force)
+    for i, (params, sim) in enumerate(sims):
+        param = params.copy()
+        for j in range(10): # run multiple times per frame
+            param = sim.simulate(force, *param)
+        sims[i] = (param, sim)
+        sim.x = int(param[0]*100)
+        sim.angle = param[2] - math.pi
+        sim.force = force
     for sim in sims:
         sim[1].draw(DISPLAYSURF)
     pygame.display.update()
-    FPS.tick(60)
-    print(FPS.get_fps())
+    FPS.tick(30)
