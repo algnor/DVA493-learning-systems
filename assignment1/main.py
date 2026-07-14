@@ -223,7 +223,7 @@ if __name__ == "__main__":
     predictions = denormalize(predictions_norm, y_test_bounds[0], y_test_bounds[1])
 
     mse = get_mse(predictions, y_test)
-    print(f"\nFinal Mean Squared Error on original scale: {mse}")
+    print(f"\nFinal Mean Squared Error on original scale test data: {mse}")
 
     # Show predictions vs actual for a few samples
     print("\nSample predictions (original scale):")
